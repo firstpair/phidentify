@@ -112,4 +112,36 @@ phidentify reads files up to 1 GiB once into memory and takes every identity fro
 
 The identities exist to be compared across archives, and phindex 0.2.0 does that with `phindex align`: it accounts for every photo of one indexed archive in another by its strongest shared identity, so a re-dated copy of an ARW is found by its image data, a re-keyworded DNG by its raw blocks, and an untouched file by its SHA-256, without reading a photo.
 
+## Update, 2026-12-02: phidentify 0.3.0
+
+The [manual](https://firstpair.org/books/phidentify/) now describes 0.3.0, which adds a seventh identity and something that is not an identity at all: a way to get a file back after an editor has written into it.
+
+### Blocks, and what an edit leaves alone
+
+A photo file is a small amount of structure wrapped around a few large blocks. In a DNG the structure is the TIFF header, the directories with their tags, and the XMP packet. The blocks are the raw image's strips or tiles, the embedded previews, the maker notes and the camera profiles. When an editor writes a rating, a caption or develop settings, it rewrites the structure and carries the blocks over unchanged, often to other offsets because the packet grew.
+
+phidentify now cuts a file into its blocks and its **skeleton**, which is every byte outside the blocks. The cutting rules are those of [DNG Compare](https://firstpair.org/books/dng-compare/)'s archive format, so a skeleton made here is the one `dngc` makes. Each block gets a mark: a hash of its first and last 4,096 bytes.
+
+### The block-marks identity
+
+`block_marks` is a digest of the blocks' lengths and marks, with their offsets left out, so blocks an edit moved keep it. Equal values mean the same photograph with the same previews, maker notes and profiles, whatever was done to its metadata. It applies to DNGs, other TIFF-based raws and JPEGs alike, and it is how to find the edited version of a file at any path.
+
+We measured it on 249 real files, each compared before and after years of edits in Lightroom Classic and Photo Mechanic: 120 DNGs, 78 JPEGs, and 51 DNGs chosen because their byte differences were large. The block marks were equal in all 249.
+
+It is a sampled identity. A mark covers a block's two ends, so a change in the middle of a long block keeps the digest. It is a strong hint, and the proof is a rebuild checked by SHA-256.
+
+### Skeletons: the file as it was
+
+A skeleton holds the file's format, its size, where each block was, and the bytes outside the blocks. Building one reads the file's structures and each block's two ends and never a whole block, so it costs a handful of small reads however large the file is. Packed, it is about 5 KB for a DNG and about 10 KB for a JPEG.
+
+`rebuild` takes an old skeleton and the edited file, finds each old block in it by length and mark, and writes the old file in order. It returns the SHA-256 of what it wrote, and the caller must compare that with the old content's SHA-256. What a skeleton cannot do is bring back a block the edit destroyed: a regenerated preview, re-encoded image data, a truncated file. For that the old bytes must be kept from a copy that still has them.
+
+### Smaller changes
+
+The metadata identity is now attempted only for file extensions the metadata engine reads. A Capture One cache proxy or an `.ini` file gets no metadata record, where before it was reported as a failure. The manual also gained a section called "Can I delete this copy?", whose answer is that no identity alone is enough: delete only after an archive that can rebuild every byte of the copy has passed a restore check.
+
+### What uses it
+
+phindex 0.4.0 and later store `block_marks`, a skeleton for every content they read, and each path's earlier SHA-256, and `phindex restore` rebuilds a file as it was before an edit. DNG Compare's archives use the same skeletons so that a reference copy can go on being edited, and Semantic Unison keeps the versions a synchronization replaces as skeletons of a few kilobytes each.
+
 *Colophon: written by Alexy Khrabrov with Claude as co-author. The ideas are Alexy's; Claude wrote the text and the code with him.*
